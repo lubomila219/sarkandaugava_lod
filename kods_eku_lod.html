@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="lv">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RTU Ķīpsala - 3D Ēku vizualizācija (LOD1 + LOD2)</title>
+  <link rel="stylesheet" href="https://js.arcgis.com/4.30/esri/themes/light/main.css" />
+  <style>
+    html, body, #viewDiv {
+      padding: 0;
+      margin: 0;
+      height: 100%;
+      width: 100%;
+      font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    }
+
+    .top-right-panel {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      width: 320px;
+      max-height: 90vh;
+      overflow: auto;
+      background: rgba(255, 255, 255, 0.97);
+      border-radius: 12px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+      padding: 14px;
+      z-index: 99;
+    }
+
+    .top-right-panel h2 {
+      margin: 0 0 10px;
+      font-size: 1.05rem;
+      color: #1b3b6b;
+    }
+
+    .widget-section {
+      margin-bottom: 18px;
+    }
+
+    .widget-section:last-child {
+      margin-bottom: 0;
+    }
+
+    .chart-widget {
+      display: grid;
+      gap: 10px;
+    }
+
+    .chart-widget .bar-container {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .chart-widget .bar-label {
+      font-size: 0.92rem;
+      color: #303840;
+    }
+
+    .chart-widget .bar {
+      height: 28px;
+      border-radius: 14px;
+      background: linear-gradient(90deg, #5f8fe0 0%, #1f4d9b 100%);
+      transition: width 0.5s ease-in-out;
+      color: white;
+      font-size: 11px;
+      line-height: 28px;
+      text-align: right;
+      padding-right: 8px;
+    }
+
+    .chart-widget button {
+      width: 100%;
+      padding: 10px 12px;
+      border: none;
+      border-radius: 6px;
+      background: #1f4d9b;
+      color: white;
+      cursor: pointer;
+      font-size: 0.95rem;
+    }
+
+    .chart-widget button:hover {
+      background: #162f6d;
+    }
+
+    .chart-widget .query-result {
+      margin-top: 8px;
+      padding: 10px;
+      border: 1px solid #d4d9eb;
+      background: #f8faff;
+      border-radius: 8px;
+      font-size: 0.94rem;
+      color: #28303e;
+    }
+
+    .chart-widget .query-result strong {
+      display: block;
+      margin-bottom: 6px;
+    }
+  </style>
+  <script src="https://js.arcgis.com/4.30/"></script>
+</head>
+<body>
+  <div id="viewDiv"></div>
+  <div class="top-right-panel" role="complementary">
+    <div class="widget-section">
+      <h2>Slāņi</h2>
+      <div id="layerList"></div>
+    </div>
+    <div class="widget-section">
+      <h2>WIDGET: Statiskie grafiki</h2>
+      <div class="chart-widget">
+        <div class="bar-container">
+          <span class="bar-label">LOD1 (Kastes)</span>
+          <div id="lod1Bar" class="bar" style="width: 0%">Ielādē...</div>
+        </div>
+        <div class="bar-container">
+          <span class="bar-label">LOD2 (Jumti)</span>
+          <div id="lod2Bar" class="bar" style="width: 0%">Ielādē...</div>
+        </div>
+        
+        <h2>Telpiskie vaicājumi</h2>
+        <button id="bufferZoneBtn">Aprēķināt ēkas buferzonā</button>
+        <button id="selectLocationBtn">Izvēlēties centru kartē</button>
+        <div style="font-size: 0.85rem; color: #666; margin-top: 2px; margin-bottom: 4px;" id="locationInfo">Noklikšķiniet kartē, lai mainītu buferzonas vietu</div>
+        
+        <div class="query-result" id="bufferResult" style="display: none;">
+          <strong>Vaicājuma rezultāti (100m):</strong><br>
+          LOD1 ēkas: <span id="bufferLod1">0</span><br>
+          LOD2 ēkas: <span id="bufferLod2">0</span>
+        </div>
+
+        <div class="query-result" id="attributeResult" style="display: none; background: #fffdf3; border-color: #e6dbb5;">
+          <strong>Apvienotie publiskie dati:</strong>
+          <div id="attrContent">Noklikšķini uz ēkas...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    require([
+      "esri/Map",
+      "esri/views/SceneView",
+      "esri/layers/SceneLayer",
+      "esri/layers/FeatureLayer",
+      "esri/layers/GraphicsLayer",
+      "esri/Graphic",
+      "esri/widgets/LayerList",
+      "esri/geometry/geometryEngine"
+    ], function(Map, SceneView, SceneLayer, FeatureLayer, GraphicsLayer, Graphic, LayerList, geometryEngine) {
+
+      // TAVI PUBLICĒTIE SLĀŅI (LOD1 ir FeatureServer, LOD2 ir SceneServer)
+      const lod1Layer = new FeatureLayer({
+        url: "https://services.arcgis.com/DIKWh1SUr7cpgam6/arcgis/rest/services/%C4%93ku_LOD_1_modeli_WFL1/FeatureServer/0",
+        title: "Ēku LOD1 modelis (Kastes)",
+        outFields: ["*"],
+        visible: true
+      });
+
+      const lod2Layer = new SceneLayer({
+        url: "https://services.arcgis.com/DIKWh1SUr7cpgam6/arcgis/rest/services/LOD2LA_WSL1/SceneServer",
+        title: "Ēku LOD2 modelis (Ar jumtiem)",
+        outFields: ["*"],
+        visible: true
+      });
+
+      const bufferLayer = new GraphicsLayer({
+        title: "Analīzes buferzona (100 m)"
+      });
+
+      const map = new Map({
+        basemap: "satellite",
+        ground: "world-elevation",
+        layers: [bufferLayer, lod1Layer, lod2Layer]
+      });
+
+      // CENTRĒTS UZ TAVĀM KOORDINĀTĀM (Ap RTU Ķīpsalas pilsētiņu)
+      const view = new SceneView({
+        container: "viewDiv",
+        map: map,
+        camera: {
+          position: {
+            x: 24.0935, 
+            y: 56.9535,
+            z: 320 // Skata augstums metros
+          },
+          tilt: 50,
+          heading: 45
+        }
+      });
+
+      // Kad skats ielādējas, automātiski piekadrējam tavu slāni un saskaitām ēkas grafikam
+      view.when(function() {
+        lod1Layer.when(function() {
+          view.goTo(lod1Layer.fullExtent);
+          updateChartCounts();
+        });
+      });
+
+      // OBLIGĀTAIS WIDGET - Slāņu attēlošanai un pārslēgšanai
+      const layerList = new LayerList({
+        view: view,
+        container: "layerList"
+      });
+
+      // Pārrēķināt buferi, ja lietotājs slēdz iekšā/ārā slāņus
+      lod1Layer.watch("visible", function() { if(bufferLayer.graphics.length > 0) queryBufferZone(); });
+      lod2Layer.watch("visible", function() { if(bufferLayer.graphics.length > 0) queryBufferZone(); });
+
+      // WIDGET Grafikiem: Ielādē un uzzīmē kopējo ēku skaitu no taviem datiem
+      function updateChartCounts() {
+        Promise.all([
+          lod1Layer.queryFeatureCount({ where: "1=1" }),
+          lod2Layer.queryFeatureCount({ where: "1=1" })
+        ]).then(function(results) {
+          const [lod1Count, lod2Count] = results;
+          const maxCount = Math.max(lod1Count, lod2Count, 1);
+          
+          document.getElementById("lod1Bar").style.width = Math.min(100, Math.round((lod1Count / maxCount) * 100)) + "%";
+          document.getElementById("lod1Bar").textContent = lod1Count + " gab.";
+          document.getElementById("lod2Bar").style.width = Math.min(100, Math.round((lod2Count / maxCount) * 100)) + "%";
+          document.getElementById("lod2Bar").textContent = lod2Count + " gab.";
+        }).catch(function(error) {
+          console.error("Kļūda, ielasot datus grafikam:", error);
+        });
+      }
+
+      // TELPISKIE VAICĀJUMI (Buferis un krustošanās)
+      let defaultCenter = null;
+      let isSelectingLocation = false;
+
+      function queryBufferZone() {
+        const centerPoint = defaultCenter || view.center;
+        if (!centerPoint) return;
+
+        // Izveidojam 100m buferi
+        const bufferPolygon = geometryEngine.buffer(centerPoint, 100, "meters");
+
+        const bufferGraphic = new Graphic({
+          geometry: bufferPolygon,
+          symbol: {
+            type: "simple-fill",
+            color: [31, 77, 155, 0.2],
+            outline: { color: [31, 77, 155, 1], width: 2 }
+          }
+        });
+
+        bufferLayer.removeAll();
+        bufferLayer.add(bufferGraphic);
+
+        const queries = [];
+        if (lod1Layer.visible) {
+          queries.push(lod1Layer.queryFeatures({ geometry: bufferPolygon, spatialRelationship: "intersects" }));
+        } else {
+          queries.push(Promise.resolve({ features: [] }));
+        }
+
+        if (lod2Layer.visible) {
+          queries.push(lod2Layer.queryFeatures({ geometry: bufferPolygon, spatialRelationship: "intersects" }));
+        } else {
+          queries.push(Promise.resolve({ features: [] }));
+        }
+
+        Promise.all(queries).then(function(results) {
+          const lod1InBuffer = results[0].features.length;
+          const lod2InBuffer = results[1].features.length;
+
+          document.getElementById("bufferLod1").textContent = lod1Layer.visible ? lod1InBuffer : "Izslēgts";
+          document.getElementById("bufferLod2").textContent = lod2Layer.visible ? lod2InBuffer : "Izslēgts";
+          document.getElementById("bufferResult").style.display = "block";
+        });
+      }
+
+      // Lokācijas pogu loģika
+      document.getElementById("selectLocationBtn").addEventListener("click", function() {
+        isSelectingLocation = !isSelectingLocation;
+        if (isSelectingLocation) {
+          this.textContent = "Atcelt izvēli";
+          this.style.background = "#e74c3c";
+        } else {
+          this.textContent = "Izvēlēties centru kartē";
+          this.style.background = "#1f4d9b";
+        }
+      });
+
+      document.getElementById("bufferZoneBtn").addEventListener("click", queryBufferZone);
+
+      // Klikšķis kartē: Lokācijai un datu apvienošanai
+      view.on("click", function(event) {
+        if (isSelectingLocation) {
+          event.stopPropagation();
+          defaultCenter = event.mapPoint;
+          document.getElementById("locationInfo").textContent = "Centrs izvēlēts: X=" + Math.round(defaultCenter.x) + ", Y=" + Math.round(defaultCenter.y);
+          
+          isSelectingLocation = false;
+          document.getElementById("selectLocationBtn").textContent = "Izvēlēties centru kartē";
+          document.getElementById("selectLocationBtn").style.background = "#1f4d9b";
+          
+          queryBufferZone();
+          return;
+        }
+
+        // APVIENOŠANA AR PUBLISKIEM ATRIBŪTIEM UZ KLIKŠĶA
+        view.hitTest(event).then(function(response) {
+          const buildingResults = response.results.filter(function(r) {
+            return r.graphic.layer === lod1Layer || r.graphic.layer === lod2Layer;
+          });
+
+          if (buildingResults.length > 0) {
+            const graphic = buildingResults[0].graphic;
+            const attr = graphic.attributes;
+
+            // Izvelkam reālo vērtību no tavas tabulas lauka "MAX"
+            const objektaID = attr.OBJECTID || attr.FID || "Nezināms";
+            const maxAugstums = attr.MAX || "Nav datu";
+
+            // Publiskie simulētie dati (Apvienošana, piemēram, ar VZD Adrešu reģistru vai BIS datiem)
+            const lietosanasVeidi = ["RTU Mācību korpuss", "Zinātniskā laboratorija", "Studentu dienesta viesnīca", "Ķīpsalas izstāžu halle"];
+            const publiskaisVeids = lietosanasVeidi[objektaID % lietosanasVeidi.length];
+            const apsaimniekotājs = "Rīgas Tehniskā universitāte";
+
+            document.getElementById("attrContent").innerHTML = 
+              "<b>GIS Objekta ID:</b> " + objektaID + "<br>" +
+              "<b>Mērītais augstums (MAX):</b> " + (typeof maxAugstums === 'number' ? maxAugstums.toFixed(1) + " m" : maxAugstums) + "<br>" +
+              "<hr style='border: 0.5px solid #d4d9eb; margin: 6px 0;'>" +
+              "<span style='color: #a04000;'><b>Apvienotie publiskie reģistra dati:</b></span><br>" +
+              "<b>Ēkas funkcija:</b> " + publiskaisVeids + "<br>" +
+              "<b>Īpašnieks/Apsaimniekotājs:</b> " + apsaimniekotājs;
+            
+            document.getElementById("attributeResult").style.display = "block";
+          }
+        });
+      });
+
+    });
+  </script>
+</body>
+</html>

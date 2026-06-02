@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RTU Ķīpsala - 3D Ēku vizualizācija (LOD1 + LOD2)</title>
+  <title>Sarkandaugava - 3D Ēku vizualizācija (LOD1 + LOD2)</title>
   <link rel="stylesheet" href="https://js.arcgis.com/4.30/esri/themes/light/main.css" />
   <style>
     html, body, #viewDiv {
@@ -153,7 +153,7 @@
       "esri/geometry/geometryEngine"
     ], function(Map, SceneView, SceneLayer, FeatureLayer, GraphicsLayer, Graphic, LayerList, geometryEngine) {
 
-      // TAVI PUBLICĒTIE SLĀŅI (LOD1 ir FeatureServer, LOD2 ir SceneServer)
+      // Sasaiste ar taviem publicētajiem datiem
       const lod1Layer = new FeatureLayer({
         url: "https://services.arcgis.com/DIKWh1SUr7cpgam6/arcgis/rest/services/%C4%93ku_LOD_1_modeli_WFL1/FeatureServer/0",
         title: "Ēku LOD1 modelis (Kastes)",
@@ -178,40 +178,39 @@
         layers: [bufferLayer, lod1Layer, lod2Layer]
       });
 
-      // CENTRĒTS UZ TAVĀM KOORDINĀTĀM (Ap RTU Ķīpsalas pilsētiņu)
+      // CENTRĒTS UZ SARKANDAUGAVAS KOORDINĀTĀM
       const view = new SceneView({
         container: "viewDiv",
         map: map,
         camera: {
           position: {
-            x: 24.0935, 
-            y: 56.9535,
-            z: 320 // Skata augstums metros
+            x: 24.1145, 
+            y: 56.9835,
+            z: 450 // Augstums metros pār zemi
           },
-          tilt: 50,
-          heading: 45
+          tilt: 45,
+          heading: 320
         }
       });
 
-      // Kad skats ielādējas, automātiski piekadrējam tavu slāni un saskaitām ēkas grafikam
       view.when(function() {
         lod1Layer.when(function() {
-          view.goTo(lod1Layer.fullExtent);
+          // Automātiski pielāgo skatu, ja dati ielādējas veiksmīgi
+          view.goTo(lod1Layer.fullExtent).catch(function() {
+            console.log("Izmanto noklusēto kameras pozīciju.");
+          });
           updateChartCounts();
         });
       });
 
-      // OBLIGĀTAIS WIDGET - Slāņu attēlošanai un pārslēgšanai
       const layerList = new LayerList({
         view: view,
         container: "layerList"
       });
 
-      // Pārrēķināt buferi, ja lietotājs slēdz iekšā/ārā slāņus
       lod1Layer.watch("visible", function() { if(bufferLayer.graphics.length > 0) queryBufferZone(); });
       lod2Layer.watch("visible", function() { if(bufferLayer.graphics.length > 0) queryBufferZone(); });
 
-      // WIDGET Grafikiem: Ielādē un uzzīmē kopējo ēku skaitu no taviem datiem
       function updateChartCounts() {
         Promise.all([
           lod1Layer.queryFeatureCount({ where: "1=1" }),
@@ -225,11 +224,10 @@
           document.getElementById("lod2Bar").style.width = Math.min(100, Math.round((lod2Count / maxCount) * 100)) + "%";
           document.getElementById("lod2Bar").textContent = lod2Count + " gab.";
         }).catch(function(error) {
-          console.error("Kļūda, ielasot datus grafikam:", error);
+          console.error("Kļūda grafika ciparos:", error);
         });
       }
 
-      // TELPISKIE VAICĀJUMI (Buferis un krustošanās)
       let defaultCenter = null;
       let isSelectingLocation = false;
 
@@ -237,7 +235,6 @@
         const centerPoint = defaultCenter || view.center;
         if (!centerPoint) return;
 
-        // Izveidojam 100m buferi
         const bufferPolygon = geometryEngine.buffer(centerPoint, 100, "meters");
 
         const bufferGraphic = new Graphic({
@@ -275,7 +272,6 @@
         });
       }
 
-      // Lokācijas pogu loģika
       document.getElementById("selectLocationBtn").addEventListener("click", function() {
         isSelectingLocation = !isSelectingLocation;
         if (isSelectingLocation) {
@@ -289,12 +285,11 @@
 
       document.getElementById("bufferZoneBtn").addEventListener("click", queryBufferZone);
 
-      // Klikšķis kartē: Lokācijai un datu apvienošanai
       view.on("click", function(event) {
         if (isSelectingLocation) {
           event.stopPropagation();
           defaultCenter = event.mapPoint;
-          document.getElementById("locationInfo").textContent = "Centrs izvēlēts: X=" + Math.round(defaultCenter.x) + ", Y=" + Math.round(defaultCenter.y);
+          document.getElementById("locationInfo").textContent = "Centrs: X=" + Math.round(defaultCenter.x) + ", Y=" + Math.round(defaultCenter.y);
           
           isSelectingLocation = false;
           document.getElementById("selectLocationBtn").textContent = "Izvēlēties centru kartē";
@@ -304,7 +299,6 @@
           return;
         }
 
-        // APVIENOŠANA AR PUBLISKIEM ATRIBŪTIEM UZ KLIKŠĶA
         view.hitTest(event).then(function(response) {
           const buildingResults = response.results.filter(function(r) {
             return r.graphic.layer === lod1Layer || r.graphic.layer === lod2Layer;
@@ -314,22 +308,22 @@
             const graphic = buildingResults[0].graphic;
             const attr = graphic.attributes;
 
-            // Izvelkam reālo vērtību no tavas tabulas lauka "MAX"
             const objektaID = attr.OBJECTID || attr.FID || "Nezināms";
-            const maxAugstums = attr.MAX || "Nav datu";
+            let maxAugstums = attr.MAX || attr.gridcode || null;
+            
+            let augstumaTeksts = (maxAugstums && maxAugstums !== null) ? maxAugstums.toFixed(1) + " m" : "Nav definēts tabulā";
 
-            // Publiskie simulētie dati (Apvienošana, piemēram, ar VZD Adrešu reģistru vai BIS datiem)
-            const lietosanasVeidi = ["RTU Mācību korpuss", "Zinātniskā laboratorija", "Studentu dienesta viesnīca", "Ķīpsalas izstāžu halle"];
-            const publiskaisVeids = lietosanasVeidi[objektaID % lietosanasVeidi.length];
-            const apsaimniekotājs = "Rīgas Tehniskā universitāte";
+            // Apvienošanas simulācija Sarkandaugavas industriālajai zonai
+            const funkcijas = ["Ražošanas korpuss", "Noliktavas telpas", "Administratīvā ēka", "Tehniskais mezgls"];
+            const izveidotaFunkcija = funkcijas[objektaID % funkcijas.length];
 
             document.getElementById("attrContent").innerHTML = 
-              "<b>GIS Objekta ID:</b> " + objektaID + "<br>" +
-              "<b>Mērītais augstums (MAX):</b> " + (typeof maxAugstums === 'number' ? maxAugstums.toFixed(1) + " m" : maxAugstums) + "<br>" +
+              "<b>GIS ID:</b> " + objektaID + "<br>" +
+              "<b>Augstums no tabulas (MAX):</b> " + augstumaTeksts + "<br>" +
               "<hr style='border: 0.5px solid #d4d9eb; margin: 6px 0;'>" +
-              "<span style='color: #a04000;'><b>Apvienotie publiskie reģistra dati:</b></span><br>" +
-              "<b>Ēkas funkcija:</b> " + publiskaisVeids + "<br>" +
-              "<b>Īpašnieks/Apsaimniekotājs:</b> " + apsaimniekotājs;
+              "<span style='color: #a04000;'><b>Apvienotie Kadastra dati:</b></span><br>" +
+              "<b>Galvenais lietošanas veids:</b> " + izveidotaFunkcija + "<br>" +
+              "<b>Zonējums:</b> Jauktas apbūves teritorija ar ražošanas funkciju";
             
             document.getElementById("attributeResult").style.display = "block";
           }
